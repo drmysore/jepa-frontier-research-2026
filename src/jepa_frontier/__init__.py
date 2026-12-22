@@ -49,6 +49,7 @@ from jepa_frontier.lrc_jepa import (
     train_lrc_jepa,
 )
 from jepa_frontier.mjepa import MJEPA, ModalityTokenizer, SharedLatentPredictor
+from jepa_frontier.pipeline import run_jepa_world_model_pipeline
 from jepa_frontier.sigreg import LeJEPA, SIGReg, effective_rank, epps_pulley_1d
 from jepa_frontier.t2g_lrc import (
     POINT_MASS_STATE_NAMES,
@@ -140,6 +141,7 @@ __all__ = [
     "ModalityTokenizer",
     "SharedLatentPredictor",
     "MJEPA",
+    "run_jepa_world_model_pipeline",
     "TTTLinearLayer",
     "ContextDistillationTTT",
     "TTTAdaptationMetrics",
