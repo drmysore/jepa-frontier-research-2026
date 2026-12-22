@@ -20,22 +20,30 @@ import torch.nn.functional as F
 
 from jepa_frontier import (
     HJEPA,
+    LAPAWrapper,
+    LRCJEPA,
     POINT_MASS_STATE_NAMES,
+    VLJEPA,
     LeJEPA,
     LeWorldModel,
     MaskedDiscreteDiffusionLM,
     MultiTimescalePointMassEnv,
+    SelectiveStreamDecoder,
     StateSpaceAttention,
     TTTLinearLayer,
     TimeToGoalMetric,
+    VarJEPA,
     effective_rank,
     evaluate_world_model_lrc,
     fit_linear_state_probe,
+    make_nuisance_background_obs,
     stratified_test_time_search,
     temporal_ranking_accuracy,
     train_hjepa,
     train_lewm,
+    train_lrc_jepa,
     train_t2g_metric,
+    train_var_jepa,
 )
 
 
@@ -294,15 +302,130 @@ def bench_frontier_2026() -> dict[str, float]:
     }
 
 
+def bench_wave2_jepa() -> dict[str, float]:
+    t0 = time.perf_counter()
+
+    # 1. LRC-JEPA (arXiv:2609.34375): dynamics vs static background nuisance disentanglement
+    env = MultiTimescalePointMassEnv()
+    tr = env.collect_trajectories(num_episodes=64, horizon=10, seed=501, render=False)
+    ev = env.collect_trajectories(num_episodes=24, horizon=10, seed=502, render=False)
+    tr_nuis = make_nuisance_background_obs(env, tr["states"], seed=601)
+    ev_nuis = make_nuisance_background_obs(env, ev["states"], seed=602)
+    torch.manual_seed(31)
+    lrc_model = LRCJEPA(latent_dim=16, context_dim=12, num_queries=4, num_slices=48, rollout_horizon=3)
+    train_lrc_jepa(lrc_model, tr_nuis["obs"], tr["actions"], steps=60, lr=4e-3, batch_size=32, seed=31)
+    with torch.no_grad():
+        z_ev, u_ev = lrc_model.encode_routed(ev_nuis["obs"])
+        lrc_rank_z = effective_rank(z_ev.reshape(-1, z_ev.shape[-1]))
+        p_z_dyn = fit_linear_state_probe(z_ev, ev["states"], feature_names=POINT_MASS_STATE_NAMES, seed=31)
+        # Repeat per-episode static nuisance vector across timesteps for probing
+        nuis_seq = ev_nuis["nuisance"].unsqueeze(1).expand(-1, ev["states"].shape[1], -1)
+        p_z_nuis = fit_linear_state_probe(z_ev, nuis_seq, seed=31)
+        u_flat = u_ev.mean(dim=-2)  # (E, T, context_dim)
+        p_u_nuis = fit_linear_state_probe(u_flat, nuis_seq, seed=31)
+    lrc_z_pos_r2 = 0.5 * (p_z_dyn["r2_by_name"]["x"] + p_z_dyn["r2_by_name"]["y"])
+    lrc_z_nuis_r2 = float(p_z_nuis["mean_r2"])
+    lrc_u_nuis_r2 = float(p_u_nuis["mean_r2"])
+
+    # 2. Var-JEPA (arXiv:2603.20111): pure ELBO non-collapse + calibrated heteroscedastic uncertainty
+    gen = torch.Generator().manual_seed(701)
+    n_tot = 512
+    factors = torch.randn((n_tot, 6), generator=gen)
+    w_x = torch.randn((6, 12), generator=gen) * 0.8
+    w_y = torch.randn((6, 12), generator=gen) * 0.8
+    high_regime = (factors[:, 0] > 0.0).float().unsqueeze(-1)
+    noise_scale = torch.where(high_regime > 0.5, torch.full_like(high_regime, 1.3), torch.full_like(high_regime, 0.05))
+    x_all = factors @ w_x + 0.05 * torch.randn((n_tot, 12), generator=gen)
+    y_all = factors @ w_y + noise_scale * torch.randn((n_tot, 12), generator=gen)
+    torch.manual_seed(32)
+    var_model = VarJEPA(context_dim=12, target_dim=12, latent_dim=12, aux_dim=6, hidden_dim=64)
+    var_hist = train_var_jepa(var_model, x_all[:384], y_all[:384], steps=180, lr=3e-3, batch_size=64, seed=32)
+    with torch.no_grad():
+        ev_out = var_model.compute_elbo(x_all[384:], y_all[384:])
+        var_rank = effective_rank(ev_out["mu_sx"])
+        lv = ev_out["logvar_sy_prior"].mean(dim=-1)
+        is_hi = high_regime[384:, 0] > 0.5
+        mid = 0.5 * (lv[is_hi].mean() + lv[~is_hi].mean())
+        var_regime_acc = float(((lv > mid) == is_hi).float().mean().item())
+
+    # 3. VL-JEPA (arXiv:2512.10942): continuous target embedding alignment + selective streaming decode
+    torch.manual_seed(33)
+    vocab_size = 16
+    vl = VLJEPA(vocab_size=vocab_size, in_channels=3, d_model=32, embed_dim=24, grid_size=4, num_heads=4, predictor_layers=1)
+    # 4 distinct visual concepts (RGB channel/quadrant signatures)
+    concept_imgs = torch.zeros((4, 3, 16, 16))
+    concept_imgs[0, 0, :8, :8] = 1.0
+    concept_imgs[1, 1, :8, 8:] = 1.0
+    concept_imgs[2, 2, 8:, :8] = 1.0
+    concept_imgs[3, 0, 8:, 8:] = 1.0
+    concept_imgs[3, 1, 8:, 8:] = 1.0
+    query_tok = torch.tensor([[3, 4]], dtype=torch.long)
+    cand_targets = torch.tensor([[5, 9], [6, 10], [7, 11], [8, 12]], dtype=torch.long)
+    opt_vl = torch.optim.AdamW(vl.parameters(), lr=4e-3)
+    b_idx = torch.arange(4).repeat(8)
+    for _ in range(80):
+        opt_vl.zero_grad()
+        imgs = concept_imgs[b_idx] + 0.05 * torch.randn((32, 3, 16, 16))
+        out = vl.compute_loss(imgs, query_tok.expand(32, -1), cand_targets[b_idx])
+        out["loss"].backward()
+        opt_vl.step()
+    vl.eval()
+    with torch.no_grad():
+        cls_out = vl.classify_zero_shot(concept_imgs, query_tok.expand(4, -1), cand_targets)
+        vl_zs_acc = float((cls_out["pred_indices"] == torch.arange(4)).float().mean().item())
+        # 40-frame stream with 4 scene segments (10 frames each)
+        stream_ids = torch.repeat_interleave(torch.arange(4), 10)
+        stream_frames = concept_imgs[stream_ids] + 0.03 * torch.randn((40, 3, 16, 16))
+        sel = SelectiveStreamDecoder(vl, threshold=0.25, ema_alpha=0.8)
+        sel_res = sel.decode_stream(stream_frames, query_tok.squeeze(0))
+
+    # 4. LAPA (arXiv:2612.04158): closed-loop hierarchical adaptation round on H-JEPA
+    torch.manual_seed(34)
+    hj = HJEPA(obs_mode="state", obs_dim=6, action_dim=2, strides=(1, 4), latent_dims=(16, 8), hidden_dim=48, sigreg_slices=64)
+    hj_data = env.collect_trajectories(num_episodes=48, horizon=12, seed=801, render=False)
+    train_hjepa(hj, hj_data["states"], hj_data["actions"], epochs=15, batch_size=24, lr=3e-3, seed=34)
+    lapa = LAPAWrapper(hj, hidden_dim=48, success_tol=0.15)
+    ev_hj = env.collect_trajectories(num_episodes=6, horizon=8, seed=802, render=False)
+    lapa_round = lapa.run_closed_loop_round(
+        env,
+        ev_hj["states"][:, 0],
+        ev_hj["states"][:, 8],
+        num_macro_segments=2,
+        macro_steps=2,
+        l2_steps=15,
+        l1_steps=15,
+    )
+
+    return {
+        "lrc_rank_z": lrc_rank_z,
+        "lrc_z_pos_r2": lrc_z_pos_r2,
+        "lrc_z_nuis_r2": lrc_z_nuis_r2,
+        "lrc_u_nuis_r2": lrc_u_nuis_r2,
+        "var_elbo_start": var_hist["neg_elbo"][0],
+        "var_elbo_end": var_hist["neg_elbo"][-1],
+        "var_rank": var_rank,
+        "var_regime_acc": var_regime_acc,
+        "vl_zs_acc": vl_zs_acc,
+        "vl_speedup": sel_res.speedup_factor,
+        "vl_num_decodes": float(sel_res.num_decodes),
+        "lapa_landing_err": float(lapa_round["mean_landing_error"]),
+        "lapa_r_h": float(lapa_round["r_h"]),
+        "lapa_r_l": float(lapa_round["r_l"]),
+        "elapsed_s": time.perf_counter() - t0,
+    }
+
+
 def main() -> None:
-    print("Running 1/4: LeJEPA + SIGReg collapse benchmark...")
+    print("Running 1/5: LeJEPA + SIGReg collapse benchmark...")
     r_lejepa = bench_lejepa()
-    print("Running 2/4: LeWorldModel (LeWM) + T2G + LRC benchmark...")
+    print("Running 2/5: LeWorldModel (LeWM) + T2G + LRC benchmark...")
     r_lewm = bench_lewm_and_t2g()
-    print("Running 3/4: H-JEPA multi-timescale hierarchy benchmark...")
+    print("Running 3/5: H-JEPA multi-timescale hierarchy benchmark...")
     r_hjepa = bench_hjepa()
-    print("Running 4/4: 2026 Frontier Architectures (TTT, SSA, Discrete Diffusion S^3)...")
+    print("Running 4/5: 2026 Frontier Architectures (TTT, SSA, Discrete Diffusion S^3)...")
     r_f26 = bench_frontier_2026()
+    print("Running 5/5: Wave 2 JEPA (LRC-JEPA, Var-JEPA, VL-JEPA, LAPA)...")
+    r_w2 = bench_wave2_jepa()
 
     md = f"""# Reproducible CPU Benchmark Results
 
@@ -345,6 +468,17 @@ Generated by `PYTHONPATH=src python -m benchmarks.run_all` on `{platform.machine
 | **MaskedDiscreteDiffusionLM + $S^3$** | `arXiv:2604.06260`, `2607.13431` | Verifier Accuracy (Greedy vs. **Stratified Search $S^3$**) | {r_f26['dlm_greedy_score']*100:.1f}% vs. **{r_f26['dlm_s3_score']*100:.1f}%** |
 
 *(Runtime: {r_f26['elapsed_s']:.2f}s.)*
+
+## 5. Wave 2 JEPA Advances (`LRC-JEPA`, `Var-JEPA`, `VL-JEPA`, `LAPA`)
+
+| Architecture | Paper Reference | Metric | Measured Result |
+|---|---|---|---|
+| **LRC-JEPA** | `arXiv:2609.34375` | Disentanglement: `z -> pos` $R^2$ / `z -> nuisance` $R^2$ / `u -> nuisance` $R^2$ | **{r_w2['lrc_z_pos_r2']:.3f}** / {r_w2['lrc_z_nuis_r2']:.3f} / **{r_w2['lrc_u_nuis_r2']:.3f}** (rank `z` = {r_w2['lrc_rank_z']:.2f}) |
+| **Var-JEPA** | `arXiv:2603.20111` | Pure-ELBO Neg-ELBO / Latent Rank / Heteroscedastic Regime Acc | {r_w2['var_elbo_start']:.1f} -> **{r_w2['var_elbo_end']:.1f}** / rank **{r_w2['var_rank']:.2f}** / **{r_w2['var_regime_acc']*100:.1f}%** |
+| **VL-JEPA** | `arXiv:2512.10942` | Zero-Shot Embedding Accuracy & Selective Streaming Decode Speedup | **{r_w2['vl_zs_acc']*100:.1f}%** / **{r_w2['vl_speedup']:.1f}x** ({int(r_w2['vl_num_decodes'])}/40 frames decoded) |
+| **LAPA (Closed-Loop H-JEPA)** | `arXiv:2612.04158` | Closed-Loop Round Landing Error & Attribution (`r_H` / `r_L`) | err **{r_w2['lapa_landing_err']:.3f}** (`r_H={r_w2['lapa_r_h']:.2f}`, `r_L={r_w2['lapa_r_l']:.2f}`) |
+
+*(Runtime: {r_w2['elapsed_s']:.2f}s.)*
 """
     out_path = Path(__file__).resolve().parent.parent / "RESULTS.md"
     out_path.write_text(md, encoding="utf-8")

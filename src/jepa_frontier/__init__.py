@@ -17,7 +17,22 @@ from jepa_frontier.frontier_2026 import (
     stratified_test_time_search,
 )
 from jepa_frontier.hjepa import HJEPA, HJEPAConfig, train_hjepa
+from jepa_frontier.lapa import (
+    AttributionSummary,
+    LAPAWrapper,
+    LandingModel,
+    SegmentOutcome,
+    aggregate_segment_outcomes,
+    attribute_segment_failure,
+)
 from jepa_frontier.lewm import LatentPredictor, LeWorldModel, PixelEncoder, train_lewm
+from jepa_frontier.lrc_jepa import (
+    CrossAttentionResidualDecoder,
+    LRCJEPA,
+    ResidualContextExtractor,
+    make_nuisance_background_obs,
+    train_lrc_jepa,
+)
 from jepa_frontier.sigreg import LeJEPA, SIGReg, effective_rank, epps_pulley_1d
 from jepa_frontier.t2g_lrc import (
     POINT_MASS_STATE_NAMES,
@@ -27,6 +42,24 @@ from jepa_frontier.t2g_lrc import (
     latent_rollout_consistency,
     temporal_ranking_accuracy,
     train_t2g_metric,
+)
+from jepa_frontier.var_jepa import (
+    GaussianHead,
+    VarJEPA,
+    gaussian_kl,
+    sample_gaussian,
+    train_var_jepa,
+)
+from jepa_frontier.vl_jepa import (
+    CrossModalPredictor,
+    LatentTextDecoder,
+    QueryEncoder,
+    SelectiveDecodeResult,
+    SelectiveStreamDecoder,
+    TextYEncoder,
+    VLJEPA,
+    VisionXEncoder,
+    bidirectional_infonce_loss,
 )
 
 __all__ = [
@@ -50,6 +83,31 @@ __all__ = [
     "evaluate_world_model_lrc",
     "fit_linear_state_probe",
     "POINT_MASS_STATE_NAMES",
+    "LandingModel",
+    "SegmentOutcome",
+    "AttributionSummary",
+    "attribute_segment_failure",
+    "aggregate_segment_outcomes",
+    "LAPAWrapper",
+    "ResidualContextExtractor",
+    "CrossAttentionResidualDecoder",
+    "LRCJEPA",
+    "make_nuisance_background_obs",
+    "train_lrc_jepa",
+    "VisionXEncoder",
+    "QueryEncoder",
+    "TextYEncoder",
+    "CrossModalPredictor",
+    "LatentTextDecoder",
+    "VLJEPA",
+    "SelectiveDecodeResult",
+    "SelectiveStreamDecoder",
+    "bidirectional_infonce_loss",
+    "GaussianHead",
+    "sample_gaussian",
+    "gaussian_kl",
+    "VarJEPA",
+    "train_var_jepa",
     "TTTLinearLayer",
     "ContextDistillationTTT",
     "TTTAdaptationMetrics",
