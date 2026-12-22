@@ -56,6 +56,15 @@ from jepa_frontier.beyond_jepa.stochastic_mop_jepa import (
     StochasticJEPA,
     benchmark_multimodal_jepa_paradox,
 )
+from jepa_frontier.beyond_jepa.dec2026_calico_metaplan import (
+    AdaJEPAWorldModel,
+    CALICOCompositePlanner,
+    LoopedReasoningTransformer,
+    MemoryBasedEscapePush,
+    MetaPlanScalingNet,
+    PairwiseCalibrator,
+    benchmark_dec2026_world_models_and_tta,
+)
 
 __all__ = [
     "FlowJEPAConfig",
@@ -91,4 +100,11 @@ __all__ = [
     "plan_deterministic_cem",
     "OmniFlowBenchmarkEnv",
     "run_omniflow_ablation_suite",
+    "PairwiseCalibrator",
+    "CALICOCompositePlanner",
+    "AdaJEPAWorldModel",
+    "MetaPlanScalingNet",
+    "LoopedReasoningTransformer",
+    "MemoryBasedEscapePush",
+    "benchmark_dec2026_world_models_and_tta",
 ]

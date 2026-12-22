@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/drmysore/jepa-frontier-research-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/drmysore/jepa-frontier-research-2026/actions/workflows/ci.yml)
 
-PyTorch reference implementations, **125 passing CPU unit tests**, reproducible benchmarks, and a literature/repo comparison covering the **2025–Dec 2026 JEPA, Beyond-JEPA, and world-model** wave alongside 2026 sequence and reasoning architectures from US and European labs (Brown, NYU, Mila, Meta FAIR / AMI Labs, Stanford, MIT, ETH Zurich, Oxford, Cambridge, and EPFL). Includes an end-to-end `LeWM → LRC/Probe → T2G → D-JEPA` pipeline in [`pipeline.py`](src/jepa_frontier/pipeline.py) and our unified **`OmniFlow-WM`** Beyond-JEPA architecture in [`beyond_jepa/omniflow_wm.py`](src/jepa_frontier/beyond_jepa/omniflow_wm.py).
+PyTorch reference implementations, **139 passing CPU unit tests**, reproducible benchmarks, and a literature/repo comparison covering the **2025–Dec 22, 2026 JEPA, Beyond-JEPA, and world-model** wave alongside 2026 sequence and reasoning architectures from US and European labs (Brown, NYU, Mila, Meta FAIR / AMI Labs, Stanford, MIT, ETH Zurich, Oxford, Cambridge, and EPFL). Includes an end-to-end `LeWM → LRC/Probe → T2G → D-JEPA` pipeline in [`pipeline.py`](src/jepa_frontier/pipeline.py) and our unified **`OmniFlow-WM`** Beyond-JEPA architecture in [`beyond_jepa/omniflow_wm.py`](src/jepa_frontier/beyond_jepa/omniflow_wm.py).
 
 Dependencies are minimal (`torch>=2.2`, `numpy>=1.26`). Every module trains and passes tests on CPU in seconds.
 
 ## Implemented Papers & Modules
 
-### Wave 4 — Beyond-JEPA & Unified `OmniFlow-WM` (Late 2026)
+### Wave 4 — Beyond-JEPA, Unified `OmniFlow-WM` & Dec 2026 World-Model Composition (Late 2026)
 
 | Module | Paper / Architecture | Core Innovation Over Standard Deterministic JEPA |
 |---|---|---|
@@ -16,6 +16,7 @@ Dependencies are minimal (`torch>=2.2`, `numpy>=1.26`). Every module trains and 
 | [`beyond_jepa/stochastic_mop_jepa.py`](src/jepa_frontier/beyond_jepa/stochastic_mop_jepa.py) | **S-JEPA** (`arXiv:2611.09302`) & **MoP-JEPA** (`arXiv:2607.05238`) | Variational latent + hard-assigned Relaxed-WTA predictor mixture defeating **The JEPA Paradox** (`arXiv:2607.23531`): cuts midpoint collapse `100.0% → 0.46%` & Chamfer error **14.5×** |
 | [`beyond_jepa/semigroup_fork_jepa.py`](src/jepa_frontier/beyond_jepa/semigroup_fork_jepa.py) | **SG-JEPA** (`arXiv:2609.10464`), **Fork-JEPA** (Meta Nov 2026), **C-JEPA** (`arXiv:2602.11389`) | Chapman-Kolmogorov semigroup associativity (`h=8` LRC drift **3.06×** lower), paired counterfactual action contrast (`97.3%` ranking acc), and iterative causal slot masking |
 | [`beyond_jepa/omniflow_wm.py`](src/jepa_frontier/beyond_jepa/omniflow_wm.py) | **`OmniFlow-WM` (Original Beyond-JEPA)** | Unifies Rectified-Flow + Semigroup + Fork-Contrast + SIGReg + Risk-Sensitive Epistemic MPPI: beats parameter-matched `DeterministicJEPA` across all 4 axes (**5.9×** multimodal, **14.1×** OOD MSE, **6.0×** `h=8` drift, **100% vs 12.5%** planning, **`0.990`** OOD AUROC) |
+| [`beyond_jepa/dec2026_calico_metaplan.py`](src/jepa_frontier/beyond_jepa/dec2026_calico_metaplan.py) | **CALICO** (`arXiv:2612.03945`), **MeTAPlan** (`arXiv:2612.03543`), **Escape Push** (`arXiv:2612.08401`) | Pairwise-calibrated world-model composition cuts overconfidence **`-95.0%`** & failure `47.8% → 4.2%` (`9.76×` lower regret); MeTAPlan counterfactual-safe TTA cuts shifted-physics counterfactual MSE **`-55.4%`** & lifts planning `30% → 50%`; label-free Escape Push exploits intuition potential (`0.713` AUROC) to repair stuck looped reasoning |
 
 ### Waves 1–3 — JEPA & Latent World Models (12 Papers)
 

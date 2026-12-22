@@ -1,0 +1,113 @@
+{
+  "seed": 42,
+  "calico": {
+    "by_candidate_count": {
+      "8": {
+        "naive_true_return": 0.8372727036476135,
+        "calico_true_return": 1.8217610120773315,
+        "naive_overconfidence_gap": 1.7477986812591553,
+        "calico_overconfidence_gap": 0.11886245757341385,
+        "naive_signed_return_overconfidence": 1.7477986812591553,
+        "calico_signed_return_overconfidence": -0.03354927897453308,
+        "naive_fail_overconfidence": 0.3429129421710968,
+        "calico_fail_overconfidence": -0.0050223213620483875,
+        "naive_failure_rate": 0.3429129421710968,
+        "calico_failure_rate": 0.03515625,
+        "naive_regret": 1.0339912176132202,
+        "calico_regret": 0.04950317367911339
+      },
+      "32": {
+        "naive_true_return": 0.7980875968933105,
+        "calico_true_return": 2.058903455734253,
+        "naive_overconfidence_gap": 2.0800416469573975,
+        "calico_overconfidence_gap": 0.11908917874097824,
+        "naive_signed_return_overconfidence": 2.0800416469573975,
+        "calico_signed_return_overconfidence": -0.06793134659528732,
+        "naive_fail_overconfidence": 0.4065290093421936,
+        "calico_fail_overconfidence": -0.013392857275903225,
+        "naive_failure_rate": 0.4065290093421936,
+        "calico_failure_rate": 0.0245535708963871,
+        "naive_regret": 1.3020877838134766,
+        "calico_regret": 0.04127182438969612
+      },
+      "128": {
+        "naive_true_return": 0.5905265808105469,
+        "calico_true_return": 2.048971652984619,
+        "naive_overconfidence_gap": 2.4492735862731934,
+        "calico_overconfidence_gap": 0.1228015273809433,
+        "naive_signed_return_overconfidence": 2.4492735862731934,
+        "calico_signed_return_overconfidence": 0.048731885850429535,
+        "naive_fail_overconfidence": 0.4776785671710968,
+        "calico_fail_overconfidence": 0.007254464086145163,
+        "naive_failure_rate": 0.4776785671710968,
+        "calico_failure_rate": 0.0424107126891613,
+        "naive_regret": 1.6249524354934692,
+        "calico_regret": 0.1665070801973343
+      }
+    },
+    "cal_kin_global_std": [
+      0.38437536358833313,
+      0.3899320065975189,
+      0.3919678032398224
+    ],
+    "cal_contact_global_std": [
+      0.35755398869514465,
+      0.3065534234046936
+    ]
+  },
+  "metaplan": {
+    "pretrain_pred_mse": 0.00028849876252934337,
+    "meta_loss_initial": 0.03772472217679024,
+    "meta_loss_final": 0.015516668558120728,
+    "frozen_exec_mse": 0.01937230598196038,
+    "naive_tta_exec_mse": 0.0038818030017864656,
+    "metaplan_exec_mse": 0.0005638967739287181,
+    "frozen_counterfactual_mse": 0.011858520982787012,
+    "naive_tta_counterfactual_mse": 0.014367240399587899,
+    "metaplan_counterfactual_mse": 0.006404982804087922,
+    "naive_tta_degraded_cf_frac": 0.453125,
+    "metaplan_degraded_cf_frac": 0.321875,
+    "frozen_closed_loop_success_rate": 0.0,
+    "naive_tta_closed_loop_success_rate": 0.3,
+    "metaplan_closed_loop_success_rate": 0.5,
+    "frozen_mean_goal_dist": 1.0343412548303603,
+    "naive_tta_mean_goal_dist": 0.4818467997014523,
+    "metaplan_mean_goal_dist": 0.4804988637566566,
+    "learned_group_alphas": {
+      "state_linear": 2.103933811187744,
+      "action_linear": 6.807956695556641,
+      "bias_drift": 6.099963188171387,
+      "local_nonlinear": 0.03232298791408539
+    }
+  },
+  "escape_push": {
+    "num_test_puzzles": 166,
+    "final_train_loss": 0.0024593668058514595,
+    "intuition_right_token_margin": 7.003322601318359,
+    "intuition_wrong_token_margin": 5.664644718170166,
+    "intuition_margin_gap": 1.3386778831481934,
+    "intuition_auroc": 0.7133899927139282,
+    "base_wrong_token_rate": 0.33125,
+    "escape_push_wrong_flip_precision": 0.7368421052631579,
+    "random_push_wrong_flip_precision": 0.6666666666666666,
+    "escape_push_num_flips": 38.0,
+    "random_push_num_flips": 3.0,
+    "baseline_solve_rate": 0.759036123752594,
+    "random_push_solve_rate": 0.759036123752594,
+    "escape_push_solve_rate": 0.7891566157341003,
+    "baseline_cell_accuracy": 0.9006024096385542,
+    "random_push_cell_accuracy": 0.8995983935742972,
+    "escape_push_cell_accuracy": 0.8985943775100401,
+    "baseline_anytime_solve_rate": 0.7650602459907532,
+    "random_push_anytime_solve_rate": 0.7650602459907532,
+    "escape_push_anytime_solve_rate": 0.7891566157341003,
+    "escape_push_gain_over_baseline": 0.030120491981506348,
+    "escape_push_gain_over_random": 0.030120491981506348
+  },
+  "timing_sec": {
+    "calico": 5.168,
+    "metaplan": 8.063,
+    "escape_push": 51.248,
+    "total": 64.479
+  }
+}
