@@ -5,6 +5,13 @@ reproducible benchmarks of 2025-2026 papers from Brown/NYU/Mila/Meta/AMI Labs,
 Stanford, MIT, ETH Zurich, Oxford, Cambridge, and EPFL.
 """
 
+from jepa_frontier.d_jepa import (
+    DJEPARescorer,
+    DecisionAlignmentOperator,
+    DecisionAlignmentOutput,
+    compute_decision_alignment_loss,
+    measure_decision_local_gap,
+)
 from jepa_frontier.env import MultiTimescalePointMassEnv, WorldConfig
 from jepa_frontier.frontier_2026 import (
     ContextDistillationTTT,
@@ -17,6 +24,7 @@ from jepa_frontier.frontier_2026 import (
     stratified_test_time_search,
 )
 from jepa_frontier.hjepa import HJEPA, HJEPAConfig, train_hjepa
+from jepa_frontier.lambda_jepa import LambdaJEPA, SACReg, compare_backbone_collapse
 from jepa_frontier.lapa import (
     AttributionSummary,
     LAPAWrapper,
@@ -24,6 +32,13 @@ from jepa_frontier.lapa import (
     SegmentOutcome,
     aggregate_segment_outcomes,
     attribute_segment_failure,
+)
+from jepa_frontier.levjepa import (
+    LeVJEPA,
+    PreLNTransformerBlock,
+    build_block_causal_mask,
+    build_block_causal_mask_from_frame_ids,
+    random_token_drop,
 )
 from jepa_frontier.lewm import LatentPredictor, LeWorldModel, PixelEncoder, train_lewm
 from jepa_frontier.lrc_jepa import (
@@ -33,6 +48,7 @@ from jepa_frontier.lrc_jepa import (
     make_nuisance_background_obs,
     train_lrc_jepa,
 )
+from jepa_frontier.mjepa import MJEPA, ModalityTokenizer, SharedLatentPredictor
 from jepa_frontier.sigreg import LeJEPA, SIGReg, effective_rank, epps_pulley_1d
 from jepa_frontier.t2g_lrc import (
     POINT_MASS_STATE_NAMES,
@@ -108,6 +124,22 @@ __all__ = [
     "gaussian_kl",
     "VarJEPA",
     "train_var_jepa",
+    "SACReg",
+    "LambdaJEPA",
+    "compare_backbone_collapse",
+    "build_block_causal_mask",
+    "build_block_causal_mask_from_frame_ids",
+    "random_token_drop",
+    "PreLNTransformerBlock",
+    "LeVJEPA",
+    "DecisionAlignmentOutput",
+    "DecisionAlignmentOperator",
+    "DJEPARescorer",
+    "compute_decision_alignment_loss",
+    "measure_decision_local_gap",
+    "ModalityTokenizer",
+    "SharedLatentPredictor",
+    "MJEPA",
     "TTTLinearLayer",
     "ContextDistillationTTT",
     "TTTAdaptationMetrics",

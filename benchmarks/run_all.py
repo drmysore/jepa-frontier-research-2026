@@ -19,24 +19,30 @@ import torch
 import torch.nn.functional as F
 
 from jepa_frontier import (
+    DJEPARescorer,
     HJEPA,
     LAPAWrapper,
     LRCJEPA,
-    POINT_MASS_STATE_NAMES,
-    VLJEPA,
+    LambdaJEPA,
     LeJEPA,
+    LeVJEPA,
     LeWorldModel,
+    MJEPA,
     MaskedDiscreteDiffusionLM,
     MultiTimescalePointMassEnv,
+    POINT_MASS_STATE_NAMES,
     SelectiveStreamDecoder,
     StateSpaceAttention,
     TTTLinearLayer,
     TimeToGoalMetric,
+    VLJEPA,
     VarJEPA,
+    compare_backbone_collapse,
     effective_rank,
     evaluate_world_model_lrc,
     fit_linear_state_probe,
     make_nuisance_background_obs,
+    measure_decision_local_gap,
     stratified_test_time_search,
     temporal_ranking_accuracy,
     train_hjepa,
@@ -415,21 +421,189 @@ def bench_wave2_jepa() -> dict[str, float]:
     }
 
 
+def bench_wave3_jepa() -> dict[str, float]:
+    t0 = time.perf_counter()
+
+    # 1. lambda-JEPA (arXiv:2609.35288): SACReg prevents backbone dimensional collapse
+    lam_res = compare_backbone_collapse(seed=0)
+    lam_unreg_rank = lam_res["unregularized"]["backbone_effective_rank"]
+    lam_proj_rank = lam_res["projector_only"]["backbone_effective_rank"]
+    lam_full_rank = lam_res["lambda_jepa"]["backbone_effective_rank"]
+    lam_full_min_eig = lam_res["lambda_jepa"]["backbone_min_eig"]
+    lam_proj_min_eig = lam_res["projector_only"]["backbone_min_eig"]
+
+    # 2. LeVJEPA (arXiv:2608.27395): block-causal single-encoder video SSL + token drop speedup
+    torch.manual_seed(41)
+    lev = LeVJEPA(
+        in_channels=2,
+        img_size=32,
+        patch_size=4,
+        max_frames=4,
+        embed_dim=48,
+        depth=2,
+        num_heads=4,
+        proj_dim=16,
+        causal=True,
+        num_slices=64,
+    )
+    g_clips = torch.randn((4, 4, 2, 32, 32))
+    l_clips = g_clips + 0.1 * torch.randn_like(g_clips)
+
+    def time_step(drop_ratio: float) -> float:
+        lev.zero_grad(set_to_none=True)
+        _ = lev.compute_loss(g_clips, l_clips, drop_ratio=drop_ratio, lambd=0.05)["loss"].backward()
+        t_start = time.perf_counter()
+        for idx in range(3):
+            lev.zero_grad(set_to_none=True)
+            out = lev.compute_loss(
+                g_clips,
+                l_clips,
+                drop_ratio=drop_ratio,
+                lambd=0.05,
+                generator=torch.Generator().manual_seed(10 + idx),
+            )
+            out["loss"].backward()
+        return (time.perf_counter() - t_start) / 3.0
+
+    t_full = time_step(0.0)
+    t_drop = time_step(0.80)
+    lev_speedup = t_full / max(t_drop, 1e-9)
+    # Check strict causality
+    with torch.no_grad():
+        c1 = torch.randn((2, 4, 2, 32, 32))
+        c2 = c1.clone()
+        c2[:, 2:] = torch.randn_like(c2[:, 2:])
+        f1 = lev.encode_frames_causal(c1)
+        f2 = lev.encode_frames_causal(c2)
+        lev_causal_leak = float((f1[:, :2] - f2[:, :2]).abs().max().item())
+
+    # 3. D-JEPA (arXiv:2609.24749): closing the decision-local prediction gap
+    gen = torch.Generator().manual_seed(901)
+    n_tr, n_te, k_cand, d_lat = 120, 60, 12, 8
+    z_goal = torch.randn((n_tr + n_te, d_lat), generator=gen)
+    w_res = torch.randn((d_lat,), generator=gen)
+    w_res = w_res / w_res.norm()
+    # Native costs follow smooth global distance; realized costs add a local contact/drift residual
+    z_pred = z_goal.unsqueeze(1) + 0.35 * torch.randn((n_tr + n_te, k_cand, d_lat), generator=gen)
+    native = (z_pred - z_goal.unsqueeze(1)).norm(dim=-1)
+    delta_proj = ((z_pred - z_goal.unsqueeze(1)) @ w_res)
+    realized = native + 0.25 * torch.sin(3.0 * delta_proj)
+    rescorer = DJEPARescorer(latent_dim=d_lat, hidden_dim=48, num_heads=4, num_layers=2, epsilon=0.2)
+    rescorer.fit_counterfactual(
+        z_pred[:n_tr],
+        z_goal[:n_tr],
+        native[:n_tr],
+        realized[:n_tr],
+        epochs=60,
+        batch_size=30,
+        seed=42,
+    )
+    dj_before = measure_decision_local_gap(native[n_tr:], realized[n_tr:], top_k=4)
+    aligned_te, _ = rescorer.rescore_candidates(z_pred[n_tr:], z_goal[n_tr:], native[n_tr:])
+    dj_after = measure_decision_local_gap(aligned_te, realized[n_tr:], top_k=4)
+
+    # 4. MJEPA (arXiv:2606.25225): cross-modal positive transfer across A, V, and A-V
+    def make_av_dataset(
+        n_train: int = 240, n_test: int = 120, seed: int = 777
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        g = torch.Generator().manual_seed(seed)
+        k_cls, t_a, t_v, d_a, d_v = 6, 6, 5, 16, 20
+        proto_a = F.normalize(torch.randn((k_cls, d_a), generator=g), dim=-1) * 2.0
+        proto_v = F.normalize(torch.randn((k_cls, d_v), generator=g), dim=-1) * 2.2
+        nuis_basis_a = torch.randn((4, d_a), generator=g) / 2.0
+        nuis_basis_v = torch.randn((4, d_v), generator=g) / 2.0
+
+        def sample(n: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+            labels = (torch.arange(n) % k_cls)[torch.randperm(n, generator=g)]
+            nuis_a = 2.0 * (torch.randn((n, 4), generator=g) @ nuis_basis_a).unsqueeze(1)
+            nuis_v = 2.0 * (torch.randn((n, 4), generator=g) @ nuis_basis_v).unsqueeze(1)
+            audio = proto_a[labels].unsqueeze(1) + nuis_a + 0.3 * torch.randn((n, t_a, d_a), generator=g)
+            video = proto_v[labels].unsqueeze(1) + nuis_v + 0.3 * torch.randn((n, t_v, d_v), generator=g)
+            return audio, video, labels
+
+        return (*sample(n_train), *sample(n_test))
+
+    a_tr, v_tr, y_tr, a_te, v_te, y_te = make_av_dataset()
+
+    def eval_mjepa(cross_w: float) -> tuple[float, float]:
+        torch.manual_seed(43)
+        m = MJEPA(
+            audio_dim=16,
+            video_dim=20,
+            d_model=48,
+            num_heads=4,
+            num_layers=1,
+            sigreg_weight=0.05,
+            num_slices=64,
+        )
+        opt = torch.optim.AdamW(m.parameters(), lr=2.5e-3, weight_decay=1e-4)
+        g = torch.Generator().manual_seed(43)
+        for _ in range(90):
+            idx = torch.randperm(a_tr.shape[0], generator=g)[:60]
+            opt.zero_grad()
+            m.compute_loss(a_tr[idx], v_tr[idx], cross_modal_weight=cross_w, generator=g)["loss"].backward()
+            torch.nn.utils.clip_grad_norm_(m.parameters(), 2.0)
+            opt.step()
+        m.eval()
+        with torch.no_grad():
+            zav_tr = m.encode_joint(a_tr, v_tr)
+            za_te, zv_te = m.encode_audio(a_te), m.encode_video(v_te)
+            zav_te = m.encode_joint(a_te, v_te)
+            cos_dist = float((1.0 - F.cosine_similarity(za_te, zv_te, dim=-1)).mean().item())
+            mu = zav_tr.mean(dim=0, keepdim=True)
+            sd = zav_tr.std(dim=0, keepdim=True).clamp_min(1e-5)
+            x_tr = torch.cat([(zav_tr - mu) / sd, torch.ones(zav_tr.shape[0], 1)], dim=-1)
+            x_te = torch.cat([(zav_te - mu) / sd, torch.ones(zav_te.shape[0], 1)], dim=-1)
+            y_oh = F.one_hot(y_tr, 6).float()
+            eye = torch.eye(x_tr.shape[1]) * 1e-2
+            eye[-1, -1] = 0.0
+            w = torch.linalg.solve(x_tr.T @ x_tr + eye, x_tr.T @ y_oh)
+            acc_av = float(((x_te @ w).argmax(dim=-1) == y_te).float().mean().item())
+            return cos_dist, acc_av
+
+    mj_naive_cos, mj_naive_av = eval_mjepa(0.0)
+    mj_full_cos, mj_full_av = eval_mjepa(1.0)
+
+    return {
+        "lam_unreg_rank": lam_unreg_rank,
+        "lam_proj_rank": lam_proj_rank,
+        "lam_full_rank": lam_full_rank,
+        "lam_proj_min_eig": lam_proj_min_eig,
+        "lam_full_min_eig": lam_full_min_eig,
+        "lev_speedup": lev_speedup,
+        "lev_causal_leak": lev_causal_leak,
+        "dj_before_top4": float(dj_before["top_k_spearman"]),
+        "dj_after_top4": float(dj_after["top_k_spearman"]),
+        "dj_before_opt": float(dj_before["optimal_rate"]),
+        "dj_after_opt": float(dj_after["optimal_rate"]),
+        "dj_before_regret": float(dj_before["top_1_regret"]),
+        "dj_after_regret": float(dj_after["top_1_regret"]),
+        "mj_naive_cos": mj_naive_cos,
+        "mj_full_cos": mj_full_cos,
+        "mj_naive_av": mj_naive_av,
+        "mj_full_av": mj_full_av,
+        "elapsed_s": time.perf_counter() - t0,
+    }
+
+
 def main() -> None:
-    print("Running 1/5: LeJEPA + SIGReg collapse benchmark...")
+    torch.set_num_threads(1)
+    print("Running 1/6: LeJEPA + SIGReg collapse benchmark...")
     r_lejepa = bench_lejepa()
-    print("Running 2/5: LeWorldModel (LeWM) + T2G + LRC benchmark...")
+    print("Running 2/6: LeWorldModel (LeWM) + T2G + LRC benchmark...")
     r_lewm = bench_lewm_and_t2g()
-    print("Running 3/5: H-JEPA multi-timescale hierarchy benchmark...")
+    print("Running 3/6: H-JEPA multi-timescale hierarchy benchmark...")
     r_hjepa = bench_hjepa()
-    print("Running 4/5: 2026 Frontier Architectures (TTT, SSA, Discrete Diffusion S^3)...")
+    print("Running 4/6: 2026 Frontier Architectures (TTT, SSA, Discrete Diffusion S^3)...")
     r_f26 = bench_frontier_2026()
-    print("Running 5/5: Wave 2 JEPA (LRC-JEPA, Var-JEPA, VL-JEPA, LAPA)...")
+    print("Running 5/6: Wave 2 JEPA (LRC-JEPA, Var-JEPA, VL-JEPA, LAPA)...")
     r_w2 = bench_wave2_jepa()
+    print("Running 6/6: Wave 3 JEPA (lambda-JEPA, LeVJEPA, D-JEPA, MJEPA)...")
+    r_w3 = bench_wave3_jepa()
 
     md = f"""# Reproducible CPU Benchmark Results
 
-Generated by `PYTHONPATH=src python -m benchmarks.run_all` on `{platform.machine()}` (`Python {platform.python_version()}`, `PyTorch {torch.__version__}`, CPU-only).
+Generated by `PYTHONPATH=src python -m benchmarks.run_all` on `{platform.machine()}` (`Python {platform.python_version()}`, `PyTorch {torch.__version__}`, CPU-only, 1 thread).
 
 ## 1. LeJEPA + SIGReg Collapse Prevention (`arXiv:2511.08544`)
 
@@ -479,6 +653,17 @@ Generated by `PYTHONPATH=src python -m benchmarks.run_all` on `{platform.machine
 | **LAPA (Closed-Loop H-JEPA)** | `arXiv:2612.04158` | Closed-Loop Round Landing Error & Attribution (`r_H` / `r_L`) | err **{r_w2['lapa_landing_err']:.3f}** (`r_H={r_w2['lapa_r_h']:.2f}`, `r_L={r_w2['lapa_r_l']:.2f}`) |
 
 *(Runtime: {r_w2['elapsed_s']:.2f}s.)*
+
+## 6. Wave 3 JEPA Advances (`λ-JEPA`, `LeVJEPA`, `D-JEPA`, `MJEPA`)
+
+| Architecture | Paper Reference | Metric | Measured Result |
+|---|---|---|---|
+| **λ-JEPA (SACReg)** | `arXiv:2609.35288` | Backbone Effective Rank (Unreg / Proj-only / **Full**) & Min Eig | {r_w3['lam_unreg_rank']:.2f} / {r_w3['lam_proj_rank']:.2f} / **{r_w3['lam_full_rank']:.2f}** (min eig {r_w3['lam_proj_min_eig']:.4f} -> **{r_w3['lam_full_min_eig']:.4f}**) |
+| **LeVJEPA** | `arXiv:2608.27395` | Token-Drop Speedup (`drop=0.80` vs `0.0`) & Future Causality Leak | **{r_w3['lev_speedup']:.2f}x** / max leak **{r_w3['lev_causal_leak']:.2e}** |
+| **D-JEPA** | `arXiv:2609.24749` | Top-4 Spearman / Optimal Rate / Top-1 Regret (Native -> **Aligned**) | {r_w3['dj_before_top4']:.3f} -> **{r_w3['dj_after_top4']:.3f}** / {r_w3['dj_before_opt']*100:.1f}% -> **{r_w3['dj_after_opt']*100:.1f}%** / {r_w3['dj_before_regret']:.4f} -> **{r_w3['dj_after_regret']:.4f}** |
+| **MJEPA (Audio-Visual)** | `arXiv:2606.25225` | Cross-Modal Cosine Dist & Joint A-V Probe Acc (Naive -> **Cross-Modal**) | {r_w3['mj_naive_cos']:.3f} -> **{r_w3['mj_full_cos']:.3f}** / {r_w3['mj_naive_av']*100:.1f}% -> **{r_w3['mj_full_av']*100:.1f}%** |
+
+*(Runtime: {r_w3['elapsed_s']:.2f}s.)*
 """
     out_path = Path(__file__).resolve().parent.parent / "RESULTS.md"
     out_path.write_text(md, encoding="utf-8")
