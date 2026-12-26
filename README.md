@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/drmysore/jepa-frontier-research-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/drmysore/jepa-frontier-research-2026/actions/workflows/ci.yml)
 
-PyTorch reference implementations, **83 passing CPU unit tests**, reproducible benchmarks, and a literature/repo comparison covering the **2025–Dec 2026 JEPA and world-model** wave alongside 2026 sequence and reasoning architectures from US and European labs (Brown, NYU, Mila, Meta FAIR / AMI Labs, Stanford, MIT, ETH Zurich, Oxford, Cambridge, and EPFL). Includes an end-to-end `LeWM → LRC/Probe → T2G → D-JEPA` pipeline in [`pipeline.py`](src/jepa_frontier/pipeline.py).
+PyTorch reference implementations, **106 passing CPU unit tests**, reproducible benchmarks (`10` suites in `RESULTS.md` with CLI runner), and a literature/repo comparison covering the **2025–Dec 2026 JEPA and world-model** wave alongside 2026 sequence and reasoning architectures from US and European labs (Brown, NYU, Mila, Meta FAIR / AMI Labs, Stanford, MIT, ETH Zurich, Oxford, Cambridge, and EPFL). Includes an end-to-end `LeWM → LRC/Probe → T2G → D-JEPA` pipeline in [`pipeline.py`](src/jepa_frontier/pipeline.py).
 
 Dependencies are minimal (`torch>=2.2`, `numpy>=1.26`). Every module trains and passes tests on CPU in seconds.
 
@@ -25,6 +25,15 @@ Dependencies are minimal (`torch>=2.2`, `numpy>=1.26`). Every module trains and 
 | W1 | [`t2g_lrc.py`](src/jepa_frontier/t2g_lrc.py) | **T2G-JEPA** (`arXiv:2611.05847`) & **Faithful WM / LRC** (`arXiv:2610.37588`) | Reward-free margin-ranking temporal distance metric + Latent Rollout Consistency (LRC) equivariance and ridge probes |
 | W2 | [`lapa.py`](src/jepa_frontier/lapa.py) | **LAPA: Plan Where You Land** (`arXiv:2612.04158`, Dec 2026) | Closed-loop adaptation for H-JEPA: landing model $\Phi(z_k, c_k)$ separates commanding from predicting, with competence vs. dynamics failure attribution |
 
+### Wave 4 — Replay Loaders, Closed-Loop Tuning & Domain-Specific JEPAs
+
+| Module | Scope | Key Mechanism & CPU Synthetic Result (`RESULTS.md`) |
+|---|---|---|
+| [`data.py`](src/jepa_frontier/data.py) | Offline PushT / PointMaze replay loader (Proposal #2) | Native `.npz` + lazy `h5py`/`zarr` adapters matching `MultiTimescalePointMassEnv` schema; synthetic shards train `HJEPA` cleanly |
+| [`lapa_tuning.py`](src/jepa_frontier/lapa_tuning.py) | Two-stage LAPA pixel rollout tuning (Proposal #4) | Frozen backbone + `ScaledLandingModel` + multi-seed MPC/stride sweep; lowers `r_L` in 3/4 cells vs pixel baseline (high small-budget variance documented) |
+| [`phys_jepa.py`](src/jepa_frontier/phys_jepa.py) | Physics-informed Hamiltonian JEPA | `SIGReg` + unsupervised latent energy conservation `\|Ĥ(z_{t+k}) - Ĥ(z_t)\|²`; pixel pendulum `\|corr(Ĥ,H)\|=0.959` vs `0.485` SIGReg-only |
+| [`quant_jepa.py`](src/jepa_frontier/quant_jepa.py) | Financial regime-representation JEPA *(synthetic, not advice)* | Regime-switching AUROC `0.808` vs `0.705` raw linear; pure random-walk control `0.490` dir acc / `-0.011` return R² |
+
 ### 2026 US & European Frontier Sequence / Reasoning Architectures
 
 | Module | Papers | Key Mechanism |
@@ -36,8 +45,9 @@ Dependencies are minimal (`torch>=2.2`, `numpy>=1.26`). Every module trains and 
 ## Docs, Examples & Benchmarks
 
 - [`examples/quickstart.py`](examples/quickstart.py) — Minimal runnable walkthrough of core modules.
-- [`RESULTS.md`](RESULTS.md) — Measured CPU benchmark output across all 6 suites (`Python 3.12.16`, `PyTorch 2.16.0+cpu`, 1 thread).
-- [`PROPOSALS.md`](PROPOSALS.md) — Five concrete engineering follow-ups (kernels, real replay data, multi-seed variance, LAPA tuning, CLI runner).
+- [`RESULTS.md`](RESULTS.md) — Measured CPU benchmark output across all 10 suites (`Python 3.12.16`, `PyTorch 2.16.0+cpu`, 1 thread).
+- [`PROPOSALS.md`](PROPOSALS.md) — Engineering follow-ups (#2, #4, #5 implemented; #1 pending GPU; #3 partial).
+- Research notes: [`data_loader`](docs/data_loader.md) · [`lapa_tuning`](docs/lapa_tuning.md) · [`phys_jepa`](docs/phys_jepa.md) · [`quant_jepa`](docs/quant_jepa.md).
 - [`docs/PAPER_AND_REPO_COMPARISON_2026.md`](docs/PAPER_AND_REPO_COMPARISON_2026.md) — Matrix of **17 JEPA papers (2023–Dec 2026)**, **12 official/ecosystem GitHub repos**, anti-collapse taxonomy, and decision flowchart.
 - [`docs/RESEARCH_SURVEY_2026.md`](docs/RESEARCH_SURVEY_2026.md) — Literature survey and core math.
 
@@ -45,7 +55,7 @@ Dependencies are minimal (`torch>=2.2`, `numpy>=1.26`). Every module trains and 
 
 ```bash
 pip install -e ".[dev]"
-pytest -v
-PYTHONPATH=src python examples/quickstart.py
-PYTHONPATH=src python -m benchmarks.run_all
+OMP_NUM_THREADS=1 pytest -v
+PYTHONPATH=src OMP_NUM_THREADS=1 python examples/quickstart.py
+PYTHONPATH=src OMP_NUM_THREADS=1 python -m benchmarks.run_all --suite all --json results.json
 ```

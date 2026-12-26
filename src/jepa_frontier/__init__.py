@@ -79,6 +79,8 @@ from jepa_frontier.vl_jepa import (
     bidirectional_infonce_loss,
 )
 
+from jepa_frontier import data, lapa_tuning, phys_jepa, quant_jepa
+
 __all__ = [
     "SIGReg",
     "LeJEPA",
@@ -150,4 +152,8 @@ __all__ = [
     "MaskedDiscreteDiffusionLM",
     "StratifiedSearchResult",
     "stratified_test_time_search",
+    "data",
+    "lapa_tuning",
+    "phys_jepa",
+    "quant_jepa",
 ]
